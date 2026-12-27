@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup><Version>2.1.1</Version><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+<ItemGroup><PackageReference Include="SPTushonka.Server.Core" Version="5.0.0"/><PackageReference Include="HarmonyX" Version="2.16.1"/></ItemGroup>
+</Project>
