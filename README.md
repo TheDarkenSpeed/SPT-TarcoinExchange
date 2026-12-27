@@ -2,6 +2,12 @@
 
 Buy physical TarCoins from Mechanic at loyalty level 1 with RUB, USD or EUR. The Expansions Hub spends coins from your stash and nested containers, smallest stacks first. Coins stay out of raids. Use `spt tc` in Commando chat to check prices and balances. Chat replies are in Russian.
 
+## 🎬 Video Showcase
+
+See Tarcoin Exchange in action!
+
+▶️ [Watch on YouTube](https://youtu.be/PAPgypaoC8s)
+
 ## Installation
 
 Back up your profiles and stop SPT. Extract the release ZIP into the SPT root containing SPT_Runtime. The DLL and rates.json belong in `SPT_Runtime/user/mods/TarcoinExchange`. Remove Lite or older copies. No client plugin is required.
