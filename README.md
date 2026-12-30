@@ -1,4 +1,4 @@
-# Tarcoin Exchange Main 2.1.1
+# Tarcoin Exchange Main 2.1.3
 
 Buy physical TarCoins from Mechanic at loyalty level 1 with RUB, USD or EUR. The Expansions Hub spends coins from your stash and nested containers, smallest stacks first. Coins stay out of raids. Use `spt tc` in Commando chat to check prices and balances. Chat replies are in Russian.
 
