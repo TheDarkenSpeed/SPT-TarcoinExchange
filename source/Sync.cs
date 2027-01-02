@@ -14,7 +14,7 @@ public sealed class Sync {
    if(before.TryGetValue(i.Id,out int old)&&Wallet.Count(i)==old)before.Remove(i.Id);
   if(!pending.TryGetValue(id,out var set))pending[id]=set=[];
   set.UnionWith(before.Keys);
-  Console.WriteLine($"[TC 2.1.1] Queued {set.Count} stack(s)");
+  Console.WriteLine($"[TC 3.0.0] Queued {set.Count} stack(s)");
   return true;
  }
  public void Clear(MongoId id)=>pending.Remove(id);
@@ -52,6 +52,6 @@ public sealed class Sync {
   }
   bool retry=output.Warnings?.Count>0;
   if(!retry)Clear(id);
-  Console.WriteLine($"[TC 2.1.1] Inventory change={changed} del={deleted} retry={retry}");
+  Console.WriteLine($"[TC 3.0.0] Inventory change={changed} del={deleted} retry={retry}");
  }
 }

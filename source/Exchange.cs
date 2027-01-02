@@ -20,7 +20,7 @@ public record Metadata : IModMetadata {
  public string ModGuid {get;init;}="local.dima.tarcoinexchange";
  public string Name {get;init;}="TarcoinExchangeMain";
  public string Author {get;init;}="Dima";
- public Version Version {get;init;}=new("2.1.1");
+ public Version Version {get;init;}=new("3.0.0");
  public Range SptVersion {get;init;}=new("~5.0.0");
  public bool HasPrepatcher {get;init;}
  public List<string>? Contributors {get;init;}
@@ -33,11 +33,12 @@ public record Metadata : IModMetadata {
 [Injectable]
 public class Exchange(SaveServer saves, MailSendService mail) : ISptCommand {
  public string Command=>"tc";
- public string CommandHelp=>"spt tc — физические TC и курс у Механика";
+ public string CommandHelp=>Language.Help;
  public ValueTask<string> PerformAction(UserDialogInfo bot,MongoId id,SendMessageRequest req){
   var p=saves.GetProfile(id).CharacterData?.PmcData;
   var inv=p?.Inventory;
-  mail.SendUserMessageToPlayer(id,bot,$"Схрон и магазин: {Wallet.Balance(inv)} TC. В экипировке: {Wallet.In(inv,inv?.Equipment).Sum(Wallet.Count)}. Ждут места в схроне: {p?.TarCoinBalance??0}. RUB/USD/EUR: {string.Join("/",Market.Current)}. Для обновления перемести обычный предмет в схроне.");
+  Language.Select(id,req.Text);
+  mail.SendUserMessageToPlayer(id,bot,Language.Status(id,Wallet.Balance(inv),Wallet.In(inv,inv?.Equipment).Sum(Wallet.Count),p?.TarCoinBalance??0,Market.Current));
   return new(req.DialogId);
  }
 }

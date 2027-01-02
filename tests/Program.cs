@@ -1,3 +1,7 @@
+using SPTarkov.Server.Core.Models.Eft.Trade;
+using SPTarkov.Server.Core.Models.Eft.Ragfair;
+using SPTarkov.Server.Core.Controllers;
+using SPTarkov.Server.Core.Helpers.Commerce;
 using SPTarkov.Server.Core.Routers;
 using SPTarkov.Server.Core.Models.Eft.ItemEvent;
 using SPTarkov.Server.Core.Models.Spt.Inventory;
@@ -40,6 +44,61 @@ class Program{
   Stub<EventOutputHolder>().UpdateOutputProperties(id);
   return d;
  }
+ static int denied;
+ static bool Deny(){denied++;return false;}
+ static void CheckTrades(Harmony h){
+  int[] prices=[10500,105,94];
+  var rub=SPTarkov.Server.Core.Models.Enums.ItemTpl.MONEY_ROUBLES;
+  var a=new Item{Id=new(),Template=rub,Upd=new(){StackObjectsCount=6000}};
+  var b=new Item{Id=new(),Template=rub,Upd=new(){StackObjectsCount=4500}};
+  var bag=new BotBaseInventory{Items=[a,b]};
+  var offer=TradeGuard.Offer(0);
+  bool Pay(int n,double cost)=>TradeGuard.Valid(offer,n,[new(){Id=a.Id,Count=cost}],bag,prices);
+  Test(!Pay(204523,0),"reported ALL overflow");
+  Test(!Pay(1,0)&&!Pay(1,-1)&&!Pay(1,double.NaN),"invalid payments");
+  Test(!Pay(1,10000)&&!Pay(1,11000),"stale rates");
+  Test(!Pay(2,21000),"insufficient funds");
+  Test(Pay(1,10500),"aggregate payment");
+  Test(TradeGuard.Valid(offer,1,[new(){Id=a.Id,Count=6000},new(){Id=b.Id,Count=4500}],bag,prices),"split payment");
+  Test(!TradeGuard.Valid(offer,1,null,bag,prices),"missing payment");
+  Test(TradeGuard.Valid(new MongoId(),1,null,null,[]),"unrelated offer");
+  a.Upd!.StackObjectsCount=1100000000;
+  Test(Pay(100000,1050000000)&&!Pay(100001,1050010500),"purchase boundary");
+  Test(TradeGuard.Limit(10000000)==200,"high custom rate");
+  a.Template=SPTarkov.Server.Core.Models.Enums.ItemTpl.MONEY_DOLLARS;
+  Test(!Pay(1,10500)&&TradeGuard.Valid(TradeGuard.Offer(1),1,[new(){Id=a.Id,Count=105}],bag,prices),"currency check USD");
+  a.Template=SPTarkov.Server.Core.Models.Enums.ItemTpl.MONEY_EUROS;
+  Test(TradeGuard.Valid(TradeGuard.Offer(2),1,[new(){Id=a.Id,Count=94}],bag,prices),"EUR");
+  var patch=AccessTools.Method(typeof(Runtime),"Reject");
+  h.Patch(patch,new HarmonyMethod(typeof(Program),"Deny"));
+  var listing=Stub<RagfairOffer>();listing.Root=offer;
+  var request=Stub<OfferRequest>();request.Count=204523;request.Items=[];
+  AccessTools.Method(typeof(TradeController),"BuyTraderItemFromRagfair").Invoke(Stub<TradeController>(),[id,p,listing,request,new ItemEventRouterResponse()]);
+  Test(denied==1,"flea hook blocked before stock update");
+  Stub<TradeHelper>().BuyItem(p,new(){ItemId=offer,Count=204523,SchemeItems=[]},id,false,new());
+  Test(denied==2,"direct hook blocked before delivery");
+  h.Unpatch(patch,HarmonyPatchType.Prefix,h.Id);
+ }
+ static void CheckPrestige(){
+  var other=new MongoId();
+  PrestigeElement Level(params MongoId[] ids)=>new(){TransferConfigs=new(){StashConfig=new(){
+   XCellCount=8,YCellCount=3,Filters=new(){IncludedItems=[..ids],ExcludedItems=[other]}}}};
+  var levels=new Prestige{Elements=[Level(other),Level(other,Market.Coin),Level(),new()]};
+  var first=levels.Elements[0].TransferConfigs.StashConfig;
+  Test(Market.AllowPrestige(levels)==1,"prestige one enabled");
+  Test(first.Filters.IncludedItems.SequenceEqual(new[]{other,Market.Coin})&&first.Filters.ExcludedItems.SequenceEqual(new[]{other}),"preserve filters");
+  Test(first.XCellCount==8&&first.YCellCount==3,"unchanged transfer dimensions");
+  Test(Market.AllowPrestige(levels)==0&&levels.Elements[1].TransferConfigs.StashConfig.Filters.IncludedItems.Count==2,"no duplicate prestige entries");
+  Test(levels.Elements[2].TransferConfigs.StashConfig.Filters.IncludedItems.Count==0&&Market.AllowPrestige(null)==0,"empty or missing filters");
+  if(Environment.GetEnvironmentVariable("TC_PRESTIGE_JSON") is string file){
+   var data=System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+   var list=data["elements"]!.AsArray();
+   foreach(var row in list){row!.AsObject().Remove("conditions");row.AsObject().Remove("rewards");}
+   var db=System.Text.Json.JsonSerializer.Deserialize<Prestige>(data.ToJsonString(),new System.Text.Json.JsonSerializerOptions{Converters={new SPTarkov.Server.Core.Utils.Json.Converters.StringToMongoIdConverter()}})!;
+   int n=Market.AllowPrestige(db);
+   Test(db.Elements.Count==6&&n==1&&db.Elements.All(x=>x.TransferConfigs.StashConfig.Filters.IncludedItems.Count(t=>t==Market.Coin)==1),"SPT 5.0.1 six prestige levels");
+  }
+ }
  static async Task Main(){
   var h=new Harmony("tests");
   h.Patch(AccessTools.Method(typeof(ProfileHelper),"GetPmcProfile"),new HarmonyMethod(typeof(Program),"Mock"));
@@ -49,6 +108,38 @@ class Program{
   h.Patch(AccessTools.Method(typeof(EventOutputHolder),"GetOutput"),new HarmonyMethod(typeof(Program),"Output"));
   h.Patch(AccessTools.Method(typeof(EventOutputHolder),"UpdateOutputProperties"),new HarmonyMethod(typeof(Program),"Skip"));
   await new Runtime(Stub<ProfileHelper>(),Stub<InventoryHelper>(),null!,null!).OnLoadAsync(default);
+  CheckTrades(h);
+  CheckPrestige();
+  var other=new MongoId();
+  var locales=Stub<DataCallbacks>();
+  foreach(var n in new[]{"GetLocalesGlobal","GetLocalesMenu"})
+   h.Patch(AccessTools.Method(typeof(DataCallbacks),n),new HarmonyMethod(typeof(Program),"Skip"));
+  Test(!Language.Russian(id)&&Language.Raid(id).StartsWith("You"),"default EN");
+  await locales.GetLocalesMenu("/client/menu/locale/ru",null!,id);
+  Test(Language.Russian(id)&&!Language.Russian(other),"menu RU, separate players");
+  await locales.GetLocalesGlobal("/client/locale/de",null!,id);
+  Test(!Language.Russian(id),"German fallback");
+  await locales.GetLocalesGlobal("/client/locale/ru-RU",null!,id);
+  await locales.GetLocalesMenu("/client/menu/locale/en",null!,id);
+  Test(Language.Russian(id)&&Language.Refresh(id).Contains("предмет"),"global locale takes priority");
+  Language.Select(id,"spt tc en");
+  Test(!Language.Russian(id)&&Language.Refresh(id).Contains("bandage"),"manual English");
+  var en=Language.Status(id,670,0,0,[10000,100,90]);
+  Test(en.Contains("670 TC")&&en.Contains("10000 RUB")&&!en.Any(c=>c>=0x400&&c<=0x4ff),"English status");
+  Language.Select(id,"spt tc auto");
+  Test(Language.Russian(id)&&Language.Status(id,670,0,0,[]).Contains("недоступен"),"restore auto");
+  Language.Configure("EN");
+  Test(!Language.Russian(id)&&Language.Help.Contains("balance"),"force English");
+  Language.Select(id,"spt tc ru");
+  Test(Language.Russian(id)&&Language.Raid(id).Contains("рейд"),"manual Russian");
+  Language.Select(id,"spt tc auto");
+  Language.Configure("ru");
+  Test(Language.Russian(other)&&Language.Help.Contains("баланс"),"force Russian");
+  var old=System.Text.Json.JsonSerializer.Deserialize<Rates>("""{"RUB":3333,"USD":51,"EUR":55,"Hours":5,"Percent":0}""")!;
+  Language.Configure(old.Language);
+  Test(old.Language=="auto"&&old.Prices(0)[0]==3333&&!Language.Russian(other),"old rates.json");
+  await locales.GetLocalesGlobal("/client/locale/en",null!,id);
+  Test(!Language.Russian(id),"switch client back to English");
   var shop=Stub<TarcoinStoreService>();
   var bag=Add(stash);var wallet=Add(bag.Id);var secure=Add(gear);
   var a=Add(wallet.Id,9);var b=Add(stash,3);

@@ -1,3 +1,7 @@
+using SPTarkov.Server.Core.Models.Eft.Ragfair;
+using SPTarkov.Server.Core.Models.Eft.Trade;
+using SPTarkov.Server.Core.Helpers.Commerce;
+using SPTarkov.Server.Core.Controllers;
 using HarmonyLib;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.Callbacks;
@@ -19,12 +23,12 @@ public class Runtime(ProfileHelper profiles,InventoryHelper inventory,Notificati
  static Runtime instance=null!;
  static readonly Sync sync=new();
  static readonly object mutex=new();
- const string message="TarCoin нельзя брать в рейд. Переложи монеты и контейнеры с ними в схрон.";
+ static void ObserveLanguage(string __0,MongoId __2)=>Language.Observe(__0,__2);
  PmcData? P(MongoId id)=>profiles.GetPmcProfile(id);
  public Task OnLoadAsync(CancellationToken token){
   instance=this;
   Install();
-  Console.WriteLine("[TC 2.1.1] Physical balance and raid checks active");
+  Console.WriteLine("[TC 3.0.0] Physical balance and raid checks active");
   return Task.CompletedTask;
  }
  public static void Install(){
@@ -36,6 +40,12 @@ public class Runtime(ProfileHelper profiles,InventoryHelper inventory,Notificati
   try{
    h.Patch(AccessTools.Method(typeof(SPTarkov.Server.Core.Routers.EventOutputHolder),"UpdateOutputProperties"),postfix:new HarmonyMethod(typeof(Runtime),nameof(Publish)));
    h.Patch(AccessTools.Method(typeof(SPTarkov.Server.Core.Controllers.ProfileController),"GetCompleteProfile"),postfix:new HarmonyMethod(typeof(Runtime),nameof(Reloaded)));
+   foreach(var name in new[]{"GetLocalesGlobal","GetLocalesMenu"}){
+    var target=AccessTools.Method(typeof(DataCallbacks),name);
+    if(target!=null)h.Patch(target,postfix:new HarmonyMethod(typeof(Runtime),nameof(ObserveLanguage)));
+   }
+   Hook(typeof(TradeController),"BuyTraderItemFromRagfair",nameof(Flea));
+   Hook(typeof(TradeHelper),"BuyItem",nameof(Buy));
    var store=typeof(TarcoinStoreService);
    Hook(store,"GetBalance",nameof(Read));
    Hook(store,"TrySpend",nameof(Pay));
@@ -52,6 +62,17 @@ public class Runtime(ProfileHelper profiles,InventoryHelper inventory,Notificati
  static void Publish(SPTarkov.Server.Core.Routers.EventOutputHolder __instance,MongoId __0){
   lock(mutex)sync.Flush(__0,instance.P(__0)?.Inventory,__instance.GetOutput(__0));
  }
+ static bool Invalid(MongoId id,ItemEventRouterResponse output){
+  instance.Reject(output,Language.Russian(id)?
+   "Покупка TC отменена. Проверь сумму, обнови цену у Механика и попробуй меньшее количество.":
+   "TarCoin purchase cancelled. Check your funds, refresh Mechanic’s prices and try a smaller quantity.");
+  return false;
+ }
+ // Reject before the flea controller can decrement the listing.
+ static bool Flea(MongoId __0,PmcData __1,RagfairOffer __2,OfferRequest __3,ItemEventRouterResponse __4)=>
+  TradeGuard.Valid(__2.Root,__3.Count,__3.Items,__1.Inventory,Market.Current)||Invalid(__0,__4);
+ static bool Buy(PmcData __0,ProcessBuyTradeRequestData __1,MongoId __2,ItemEventRouterResponse __4)=>
+  TradeGuard.Valid(__1.ItemId,__1.Count,__1.SchemeItems,__0.Inventory,Market.Current)||Invalid(__2,__4);
  static bool Read(MongoId __0,ref int __result){
   lock(mutex)__result=Wallet.Balance(instance.P(__0)?.Inventory);
   return false;
@@ -112,18 +133,19 @@ public class Runtime(ProfileHelper profiles,InventoryHelper inventory,Notificati
  static bool Start(MongoId __2,ref ValueTask<string> __result){
   var inv=instance.P(__2)?.Inventory;
   if(Wallet.In(inv,inv?.Equipment).Count==0)return true;
-  __result=new(instance.Error());return false;
+  __result=new(instance.Error(__2));return false;
  }
- string Error()=>http.GetBody<object?>(null,BackendErrorCodes.ItemsMissingFromStash,message);
- ItemEventRouterResponse Reject(ItemEventRouterResponse output,string msg=message)=>http.AppendErrorToOutput(output,msg,BackendErrorCodes.ItemsMissingFromStash);
+ string Error(MongoId id)=>http.GetBody<object?>(null,BackendErrorCodes.ItemsMissingFromStash,Language.Raid(id));
+ [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+ ItemEventRouterResponse Reject(ItemEventRouterResponse output,string msg)=>http.AppendErrorToOutput(output,msg,BackendErrorCodes.ItemsMissingFromStash);
  static bool Check(PmcData __1,object __2,MongoId __3,ItemEventRouterResponse __4,ref ValueTask<ItemEventRouterResponse> __result,out int __state){
   __state=Wallet.Balance(__1.Inventory);
   lock(mutex)if(sync.Stale(__3,__2)){
-   __result=new(instance.Reject(__4,"Баланс TC изменился. Перемести другой предмет для обновления инвентаря."));
+   __result=new(instance.Reject(__4,Language.Refresh(__3)));
    return false;
   }
   if(!Wallet.Deny(__1.Inventory,__2))return true;
-  __result=new(instance.Reject(__4));return false;
+  __result=new(instance.Reject(__4,Language.Raid(__3)));return false;
  }
  static void After(PmcData __1,MongoId __3,int __state,ref ValueTask<ItemEventRouterResponse> __result){
   __result=instance.Finish(__result,__1,__3,__state);
